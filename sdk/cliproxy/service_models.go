@@ -345,6 +345,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	models = appendDistinctModels(models, applyExcludedModels(staticModels, excluded))
 	if len(models) > 0 {
 		models = applyOAuthSettingsForAuth(cfg, provider, authKind, models)
+		if cfg != nil && cfg.AutoProviderNamePrefix {
+			models = applyProviderNamePrefix(models, key, a.Prefix, oauthAliasNamesForAuth(cfg, provider, authKind, a.Attributes))
+		}
 		published = s.registerResolvedModelsForAuthFenced(a, fence, key, applyModelPrefixes(models, a.Prefix, cfg != nil && cfg.ForceModelPrefix))
 		if strings.EqualFold(strings.TrimSpace(a.Provider), "antigravity") {
 			s.asyncProbeAntigravityCapabilities(ctx, a, key)
@@ -632,6 +635,102 @@ func cloneModelInfoForCatalogRoute(model *ModelInfo) ModelInfo {
 		clone.NativeCapabilities = &capabilities
 	}
 	return clone
+}
+
+// oauthAliasNamesForAuth collects every configured alias name (case-insensitive)
+// for the auth's OAuth model-alias channel. Models whose published ID matches an
+// alias are considered aliased and must not receive an automatic provider prefix.
+func oauthAliasNamesForAuth(cfg *config.Config, provider, authKind string, attributes map[string]string) map[string]struct{} {
+	if cfg == nil {
+		return nil
+	}
+	channel := coreauth.OAuthModelAliasChannel(provider, authKind)
+	if channel == "" {
+		return nil
+	}
+	aliases := oauthModelAliasesForAuth(cfg, channel, attributes)
+	if len(aliases) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(aliases))
+	for _, entry := range aliases {
+		if alias := strings.ToLower(strings.TrimSpace(entry.Alias)); alias != "" {
+			out[alias] = struct{}{}
+		}
+	}
+	return out
+}
+
+// applyProviderNamePrefix publishes an extra dash-prefixed route (e.g., "ocr-glm5.3")
+// for every model of a provider that does not already have an alias or an explicit
+// credential prefix. Models that already carry the prefix, or whose prefixed copy
+// would collide with an existing published name, are left untouched. The prefixed
+// clone keeps the base model ID in MetadataModelID so upstream routing is unaffected.
+func applyProviderNamePrefix(models []*ModelInfo, provider, credentialPrefix string, aliasNames map[string]struct{}) []*ModelInfo {
+	trimmedProvider := strings.ToLower(strings.TrimSpace(provider))
+	if trimmedProvider == "" || len(models) == 0 {
+		return models
+	}
+	// Credentials with an explicit prefix already expose their own namespace;
+	// do not stack a second automatic prefix on top of it.
+	if strings.TrimSpace(credentialPrefix) != "" {
+		return models
+	}
+	prefix := trimmedProvider + "-"
+	explicitNames := make(map[string]struct{}, len(models))
+	for _, model := range models {
+		if model != nil {
+			explicitNames[strings.ToLower(strings.TrimSpace(model.ID))] = struct{}{}
+		}
+	}
+	out := make([]*ModelInfo, 0, len(models)*2)
+	seen := make(map[string]struct{}, len(models)*2)
+	addModel := func(model *ModelInfo) {
+		if model == nil {
+			return
+		}
+		id := strings.TrimSpace(model.ID)
+		if id == "" {
+			return
+		}
+		if _, exists := seen[id]; exists {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, model)
+	}
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		addModel(model)
+		baseID := strings.TrimSpace(model.ID)
+		if baseID == "" {
+			continue
+		}
+		lowerBaseID := strings.ToLower(baseID)
+		// Skip models that already have a configured alias or already carry the prefix.
+		if _, aliased := aliasNames[lowerBaseID]; aliased {
+			continue
+		}
+		if strings.HasPrefix(lowerBaseID, prefix) {
+			continue
+		}
+		prefixedID := prefix + baseID
+		if _, exists := explicitNames[strings.ToLower(prefixedID)]; exists {
+			continue
+		}
+		clone := cloneModelInfoForCatalogRoute(model)
+		clone.ID = prefixedID
+		if clone.MetadataModelID == "" {
+			clone.MetadataModelID = baseID
+		}
+		if clone.Name != "" {
+			clone.Name = rewriteModelInfoName(clone.Name, baseID, clone.ID)
+		}
+		addModel(&clone)
+	}
+	return out
 }
 
 func applyModelPrefixes(models []*ModelInfo, prefix string, forceModelPrefix bool) []*ModelInfo {

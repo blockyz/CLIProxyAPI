@@ -91,6 +91,13 @@ type SDKConfig struct {
 	// credentials as well.
 	ForceModelPrefix bool `yaml:"force-model-prefix" json:"force-model-prefix"`
 
+	// AutoProviderNamePrefix automatically publishes an extra dash-prefixed route
+	// (e.g., "ocr-glm5.3") for every model of a provider that does not already have
+	// an alias or an explicit credential prefix. The original model name remains
+	// routable and upstream routing is unaffected because the prefixed copy keeps
+	// the base model ID in its metadata.
+	AutoProviderNamePrefix bool `yaml:"auto-provider-name-prefix" json:"auto-provider-name-prefix"`
+
 	// RequestLog enables or disables detailed request logging functionality.
 	RequestLog bool `yaml:"request-log" json:"request-log"`
 
