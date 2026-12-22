@@ -260,6 +260,12 @@ routing:
   # When true, unprefixed model requests only use credentials without a prefix (except when prefix == model name).
   force-model-prefix: false
 
+  # When true, every published model of a provider that has no alias and no explicit
+  # credential prefix also gets an extra dash-prefixed route named after the provider
+  # (e.g. provider "ocr" publishes both "glm5.3" and "ocr-glm5.3"). The original name
+  # stays routable and upstream routing is unaffected.
+  auto-provider-name-prefix: false
+
   retry:
     # Number of additional credential retry rounds after the first round exhausts
     # its eligible credentials. Round 0 is the initial round; round r only admits
